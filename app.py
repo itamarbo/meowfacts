@@ -3,46 +3,33 @@ import json
 import logging
 from typing import Dict, List, Any
 from pathlib import Path
+from datetime import datetime
 
-# Configure logging to show time, level, and message
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s'
-)
+# Configure logging
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s", handlers=[logging.FileHandler("job_log.log"), logging.StreamHandler()])
 
 # Constants
 BASE_URL = "https://meowfacts.herokuapp.com/"
-# Based on the meowfacts GitHub repository documentation
 SUPPORTED_LANGUAGES = ["eng", "ces", "ger", "rus", "ukr", "esp", "por", "fil"]
-# Requesting a very high count ensures the API returns all available facts for that language
-MAX_COUNT = 10000 
+MAX_COUNT = 10000
+
 
 def fetch_facts_by_language(lang: str) -> List[str]:
     """
     Fetches all available cat facts for a specific language from the meowfacts API.
-    
-    Args:
-        lang (str): The language code (e.g., 'eng', 'esp').
-        
-    Returns:
-        List[str]: A list of cat facts in the specified language.
     """
-    params = {
-        "lang": lang,
-        "count": MAX_COUNT
-    }
-    
+    params = {"lang": lang, "count": MAX_COUNT}
+
     try:
-        # Added timeout to prevent the script from hanging indefinitely
         response = requests.get(BASE_URL, params=params, timeout=10)
-        response.raise_for_status()  # Raises an HTTPError for bad responses (4xx or 5xx)
-        
+        response.raise_for_status()
+
         data = response.json()
         facts = data.get("data", [])
-        
-        logging.info(f"Successfully fetched {len(facts)} facts for language: '{lang}'")
+
+        logging.info(f"Successfully fetched {len(facts)} raw facts for language: '{lang}'")
         return facts
-        
+
     except requests.exceptions.RequestException as e:
         logging.error(f"Network error while fetching data for language '{lang}': {e}")
         return []
@@ -50,41 +37,41 @@ def fetch_facts_by_language(lang: str) -> List[str]:
         logging.error(f"Error decoding JSON response for language '{lang}': {e}")
         return []
 
+
 def main():
     """
     Main entry point for the script.
-    Iterates over all supported languages, fetches the facts, and saves them to a JSON file.
+    Iterates over all supported languages, fetches the facts, removes duplicates,
+    and saves them to a JSON file with metadata.
     """
     logging.info("Starting Meowfacts data extraction job...")
-    
-    # This will be our final dataset structure
+
     all_facts_dataset: List[Dict[str, Any]] = []
-    
+
+    # Generate a single timestamp for the entire run
+    run_timestamp = datetime.now().isoformat()
+
     for lang in SUPPORTED_LANGUAGES:
-        facts = fetch_facts_by_language(lang)
-        
-        if facts:
-            # We structure the data in a way that is highly readable for analysts
-            all_facts_dataset.append({
-                "language": lang,
-                "total_facts_count": len(facts),
-                "facts": facts
-            })
-    
-    # Define output file path
+        raw_facts = fetch_facts_by_language(lang)
+
+        if raw_facts:
+            # Deduplicate facts using set()
+            unique_facts = list(set(raw_facts))
+            logging.info(f"Deduplicated '{lang}': {len(raw_facts)} raw -> {len(unique_facts)} unique.")
+
+            all_facts_dataset.append({"language": lang, "extraction_date": run_timestamp, "total_unique_facts": len(unique_facts), "facts": unique_facts})  # הוספנו את חותמת הזמן!  # עדכנו את שם השדה
+
     output_file = Path("meowfacts_dataset.json")
-    
+
     try:
-        # Using ensure_ascii=False to properly save special characters (Russian, Spanish, etc.)
-        # Using indent=4 makes the JSON file human-readable
         with output_file.open("w", encoding="utf-8") as file:
             json.dump(all_facts_dataset, file, ensure_ascii=False, indent=4)
-        
+
         logging.info(f"Job completed! Dataset successfully saved to '{output_file.absolute()}'")
-        
+
     except IOError as e:
         logging.error(f"Failed to write data to file '{output_file}': {e}")
 
-# 1. Clear entry point requirement
+
 if __name__ == "__main__":
     main()
